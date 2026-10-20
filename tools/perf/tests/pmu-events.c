@@ -820,7 +820,73 @@ struct metric {
 	struct metric_ref metric_ref;
 };
 
-static bool is_expected_broken_metric(const struct pmu_metric *pm)
+#if defined(__aarch64__)
+static bool is_ident_char(char c)
+{
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+	       (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Does @expr contain @name as a whole identifier? */
+static bool expr_references(const char *expr, const char *name)
+{
+	size_t len = strlen(name);
+	const char *p = expr;
+
+	while ((p = strstr(p, name)) != NULL) {
+		if ((p == expr || !is_ident_char(p[-1])) && !is_ident_char(p[len]))
+			return true;
+		p += len;
+	}
+	return false;
+}
+
+struct slots_dep {
+	const char *expr;
+	int depth;
+	bool found;
+};
+
+static bool expr_uses_slots(const struct pmu_metrics_table *table, const char *expr,
+			    int depth);
+
+static int slots_dep_iter(const struct pmu_metric *pm,
+			  const struct pmu_metrics_table *table, void *data)
+{
+	struct slots_dep *dep = data;
+
+	if (dep->found)
+		return 1;
+	if (expr_references(dep->expr, pm->metric_name) &&
+	    expr_uses_slots(table, pm->metric_expr, dep->depth - 1))
+		dep->found = true;
+	return dep->found ? 1 : 0;
+}
+
+/*
+ * A metric may reach "#slots" indirectly, e.g. AmpereOne's backend_core
+ * refers to backend_bound, which refers to metrics expanding to "#slots".
+ */
+static bool expr_uses_slots(const struct pmu_metrics_table *table, const char *expr,
+			    int depth)
+{
+	struct slots_dep dep = { .expr = expr, .depth = depth };
+
+	if (!expr)
+		return false;
+	if (strstr(expr, "#slots"))
+		return true;
+	/* @table is NULL for the core/sys metric tables iterated without one. */
+	if (!table || depth <= 0)
+		return false;
+	pmu_metrics_table__for_each_metric(table, slots_dep_iter, &dep);
+	return dep.found;
+}
+
+#endif /* __aarch64__ */
+
+static bool is_expected_broken_metric(const struct pmu_metric *pm,
+				      const struct pmu_metrics_table *table)
 {
 	if (!strcmp(pm->metric_name, "M1") || !strcmp(pm->metric_name, "M2") ||
 	    !strcmp(pm->metric_name, "M3"))
@@ -830,10 +896,11 @@ static bool is_expected_broken_metric(const struct pmu_metric *pm)
 	/*
 	 * Arm64 platforms may return "#slots == 0", which is treated as a
 	 * syntax error by the parser. Don't test these metrics when running
-	 * on such platforms.
+	 * on such platforms. Metrics are followed through their references as
+	 * the use of "#slots" is often indirect.
 	 */
-	if (strstr(pm->metric_expr, "#slots") &&
-	    !tool_pmu__cpu_slots_per_cycle())
+	if (!tool_pmu__cpu_slots_per_cycle() &&
+	    expr_uses_slots(table, pm->metric_expr, 4))
 		return true;
 #endif
 
@@ -877,7 +944,7 @@ static int test__parsing_callback(const struct pmu_metric *pm,
 					     pm->metric_name,
 					     /*cputype_filter=*/false);
 	if (err) {
-		if (is_expected_broken_metric(pm)) {
+		if (is_expected_broken_metric(pm, table)) {
 			(*failures)--;
 			pr_debug("Expected broken metric %s skipping\n", pm->metric_name);
 			err = 0;
