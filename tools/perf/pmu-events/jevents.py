@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: (LGPL-2.1 OR BSD-2-Clause)
 """Convert directories of JSON events to C code."""
 import argparse
+import difflib
 import csv
 import json
 import metric
 import os
 import sys
-from typing import (Callable, Dict, Optional, Sequence, Set, Tuple)
+from typing import (Any, Callable, Dict, Optional, Sequence, Set, Tuple)
 import collections
 
 # Global command line arguments.
@@ -192,6 +193,57 @@ _bcs = BigCString()
 
 class JsonEvent:
   """Representation of an event loaded from a json file dictionary."""
+
+  KEYS = frozenset((
+      'AggregationMode',
+      'AnyThread',
+      'ArchStdEvent',
+      'BriefDescription',
+      'Compat',
+      'ConfigCode',
+      'CounterMask',
+      'Data_LA',
+      'DefaultMetricgroupName',
+      'DefaultShowEvents',
+      'Deprecated',
+      'EdgeDetect',
+      'EnAllCores',
+      'EnAllSlices',
+      'Errata',
+      'EventCode',
+      'EventName',
+      'EventidCode',
+      'ExtSel',
+      'FCMask',
+      'Filter',
+      'Invert',
+      'LegacyCacheCode',
+      'LegacyConfigCode',
+      'MSRIndex',
+      'MSRValue',
+      'MetricConstraint',
+      'MetricExpr',
+      'MetricGroup',
+      'MetricName',
+      'MetricThreshold',
+      'MetricgroupNoGroup',
+      'NodeType',
+      'PEBS',
+      'PerPkg',
+      'PortMask',
+      'PublicDescription',
+      'RdWrMask',
+      'RetirementLatencyMax',
+      'RetirementLatencyMean',
+      'RetirementLatencyMin',
+      'SampleAfterValue',
+      'ScaleUnit',
+      'SliceId',
+      'ThreadMask',
+      'UMask',
+      'Unit',
+  ))
+
 
   def __init__(self, jd: dict):
     """Constructor passed the dictionary of parsed json values."""
@@ -453,12 +505,38 @@ class JsonEvent:
     return f'{make_comment(s)}\t{{ { _bcs.offsets[s] } }},\n'
 
 
+_near_miss: Dict[str, Optional[str]] = {}
+
+
+def _check_event_keys(path: str, jd: Dict[str, Any]) -> None:
+  """Warn about keys that are nearly identical to a key we read.
+
+  Vendor tables carry metadata that jevents.py deliberately ignores, so an
+  unknown key is not an error by itself.  A key that is nearly identical to
+  one we read is a typo, and means the value is silently dropped.
+  """
+  name = jd.get('EventName', jd.get('MetricName', '?'))
+  for key in jd:
+    if key in JsonEvent.KEYS:
+      continue
+    if key not in _near_miss:
+      close = difflib.get_close_matches(key, JsonEvent.KEYS, n=1, cutoff=0.85)
+      _near_miss[key] = close[0] if close else None
+    if _near_miss[key]:
+      print(f"warning: {path}: unknown key '{key}' for '{name}', "
+            f"did you mean '{_near_miss[key]}'?", file=sys.stderr)
+
+
 _json_cache: Dict[Tuple[str, str], Sequence[JsonEvent]] = {}
 def _read_json_events_impl(path: str, topic: str) -> Sequence[JsonEvent]:
   """Read json events from the specified file."""
   try:
+    def hook(jd: Dict[str, Any]) -> JsonEvent:
+      _check_event_keys(path, jd)
+      return JsonEvent(jd)
+
     with open(path, encoding='utf-8') as f:
-      events = json.load(f, object_hook=JsonEvent)
+      events = json.load(f, object_hook=hook)
   except BaseException:
     print(f"Exception processing {path}")
     raise
