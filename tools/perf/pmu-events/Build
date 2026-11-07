@@ -167,6 +167,17 @@ $(METRIC_TEST_LOG): $(METRIC_TEST_PY) $(METRIC_PY)
 	$(call rule_mkdir)
 	$(Q)$(call echo-cmd,test)$(PYTHON) $< 2> $@ || (cat $@ && false)
 
+# Rule to check that the JSON only uses keys jevents.py reads.  The test
+# walks all of arch/, not only the architecture being built, so it depends
+# on every JSON file rather than on $(SRC_JSON), which JEVENTS_ARCH filters.
+JEVENTS_TEST_PY	  =  pmu-events/jevents_test.py
+JEVENTS_TEST_LOG  =  $(OUTPUT)pmu-events/jevents_test.log
+JEVENTS_TEST_JSON := $(shell find $(SRC_DIR) -name '*.json')
+
+$(JEVENTS_TEST_LOG): $(JEVENTS_TEST_PY) $(JEVENTS_PY) $(JEVENTS_TEST_JSON)
+	$(call rule_mkdir)
+	$(Q)$(call echo-cmd,test)$(PYTHON) $< 2> $@ || (cat $@ && false)
+
 # Rule to create then ensure the empty-pmu-events.c is in sync.
 TEST_EMPTY_PMU_EVENTS_C = $(OUTPUT)pmu-events/test-empty-pmu-events.c
 EMPTY_PMU_EVENTS_TEST_LOG = $(OUTPUT)pmu-events/empty-pmu-events.log
@@ -181,7 +192,7 @@ $(EMPTY_PMU_EVENTS_TEST_LOG): $(EMPTY_PMU_EVENTS_C) $(TEST_EMPTY_PMU_EVENTS_C)
 
 
 # Dependencies for jevents.py
-JEVENTS_DEPS := $(OUT_JSON) $(GEN_JSON) $(JEVENTS_PY) $(METRIC_PY) $(EMPTY_PMU_EVENTS_TEST_LOG) $(METRIC_TEST_LOG)
+JEVENTS_DEPS := $(OUT_JSON) $(GEN_JSON) $(JEVENTS_PY) $(METRIC_PY) $(EMPTY_PMU_EVENTS_TEST_LOG) $(METRIC_TEST_LOG) $(JEVENTS_TEST_LOG)
 
 # If there are orphaned files remove them.
 ifneq ($(strip $(ORPHAN_FILES)),)
