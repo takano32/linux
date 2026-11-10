@@ -35,6 +35,7 @@ ifeq ($(JEVENTS_ARCH),)
 JEVENTS_ARCH=$(SRCARCH)
 endif
 JEVENTS_MODEL ?= all
+JEVENTS_STRICT ?= 0
 
 # The input json/csv files
 SRC_DIR		:= pmu-events/arch
@@ -200,11 +201,42 @@ prune_orphans: $(ORPHAN_FILES)
 JEVENTS_DEPS += prune_orphans
 endif
 
+# Report the JSON keys that nothing reads, over every table rather than just
+# the ones this build reads.  Run the way metric_test.log is: when the tables
+# or the code change, and without failing the build.
+JEVENTS_CHECK_LOG = $(OUTPUT)pmu-events/jevents-unread.log
+# Every table, not just the architecture being built.
+JEVENTS_CHECK_ARCH = all
+JEVENTS_CHECK_MODEL = all
+quiet_cmd_jevents_check = CHECK   pmu-events JSON keys
+
+ifneq ($(filter-out 0,$(JEVENTS_STRICT)),)
+# Left alone, the log is up to date on a tree that has already been built and
+# the check would never run again; with the flag on it runs every time.
+.PHONY: jevents-check-always
+JEVENTS_CHECK_ALWAYS = jevents-check-always
+endif
+
+$(JEVENTS_CHECK_LOG): $(OUT_JSON) $(GEN_JSON) $(JEVENTS_PY) $(METRIC_PY) $(JEVENTS_CHECK_ALWAYS)
+	$(call rule_mkdir)
+	$(Q)$(call echo-cmd,jevents_check)JEVENTS_STRICT=$(JEVENTS_STRICT) \
+	    $(PYTHON) $(JEVENTS_PY) --check $(JEVENTS_CHECK_ARCH) \
+	    $(JEVENTS_CHECK_MODEL) $(SRC_DIR) /dev/null 2> $@.tmp || \
+	    { cat $@.tmp; rm -f $@.tmp; false; }
+	$(Q)cat $@.tmp >&2; mv -f $@.tmp $@
+
+# Stated apart from JEVENTS_DEPS and order only: the check has to run before
+# the tables are written, but its timestamp must not make them look stale.
+JEVENTS_CHECK_ORDER = $(JEVENTS_CHECK_LOG)
+
 # Finally, the rule to build pmu-events.c using jevents.py. All test
 # and inputs are dependencies.
-$(PMU_EVENTS_C): $(JEVENTS_DEPS)
+quiet_cmd_jevents = GEN     $@$(if $(filter-out 0,$(JEVENTS_STRICT)), JEVENTS_STRICT=$(JEVENTS_STRICT))
+
+$(PMU_EVENTS_C): $(JEVENTS_DEPS) | $(JEVENTS_CHECK_ORDER)
 	$(call rule_mkdir)
-	$(Q)$(call echo-cmd,gen)$(PYTHON) $(JEVENTS_PY) $(JEVENTS_ARCH) $(JEVENTS_MODEL) \
+	$(Q)$(call echo-cmd,jevents)JEVENTS_STRICT=$(JEVENTS_STRICT) \
+            $(PYTHON) $(JEVENTS_PY) $(JEVENTS_ARCH) $(JEVENTS_MODEL) \
             $(OUT_DIR) $(PMU_EVENTS_C) $(PMU_EVENTS_STRING_C)
 
 $(PMU_EVENTS_STRING_C): $(PMU_EVENTS_C)

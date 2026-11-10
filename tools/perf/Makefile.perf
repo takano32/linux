@@ -129,6 +129,9 @@ include ../scripts/utilities.mak
 # Define NO_MYPY if you do not want to run mypy during build
 #
 # Define NO_PYLINT if you do not want to run pylint during build
+#
+# Define JEVENTS_STRICT=1 to fail the build when jevents.py finds a JSON
+# key that looks like a misspelled one
 
 # As per kernel Makefile, avoid funny character set dependencies
 unexport LC_ALL
