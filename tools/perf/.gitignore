@@ -41,6 +41,8 @@ pmu-events/pmu-events.c
 pmu-events/pmu-events-string.c
 pmu-events/jevents
 pmu-events/metric_test.log
+pmu-events/jevents-unread.log
+pmu-events/jevents-unread.log.tmp
 pmu-events/empty-pmu-events.log
 pmu-events/test-empty-pmu-events.c
 *.shellcheck_log

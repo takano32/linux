@@ -129,6 +129,16 @@ include ../scripts/utilities.mak
 # Define NO_MYPY if you do not want to run mypy during build
 #
 # Define NO_PYLINT if you do not want to run pylint during build
+#
+# Define JEVENTS_STRICT=1 to make the build fail when jevents.py reports a
+# JSON key that looks like a misspelling of one it reads.  The report names
+# the key, the spelling it was probably meant to be and the files carrying
+# it, goes to stderr and to $(OUTPUT)pmu-events/jevents-unread.log, and
+# covers the tables of every architecture, not just the one being built.
+# Left unset the report is a warning and the build carries on; set, the check
+# also runs on every build rather than only when the tables or jevents.py
+# change, and reading every table costs about 13s of CPU on a two core
+# machine.  Any value other than 0 turns it on.
 
 # As per kernel Makefile, avoid funny character set dependencies
 unexport LC_ALL
@@ -1037,6 +1047,8 @@ ifeq ($(OUTPUT),)
 	$(call QUIET_CLEAN, pmu-events) $(RM) \
 		pmu-events/pmu-events*.c \
 		pmu-events/metric_test.log \
+		pmu-events/jevents-unread.log \
+		pmu-events/jevents-unread.log.tmp \
 		pmu-events/test-empty-pmu-events.c \
 		pmu-events/empty-pmu-events.log
 	$(Q)find pmu-events/arch -name 'extra-metrics.json' -delete -o \
@@ -1045,6 +1057,8 @@ else # When an OUTPUT directory is present, clean up the copied pmu-events/arch 
 	$(call QUIET_CLEAN, pmu-events) $(RM) -r $(OUTPUT)pmu-events/arch \
 		$(OUTPUT)pmu-events/pmu-events*.c \
 		$(OUTPUT)pmu-events/metric_test.log \
+		$(OUTPUT)pmu-events/jevents-unread.log \
+		$(OUTPUT)pmu-events/jevents-unread.log.tmp \
 		$(OUTPUT)pmu-events/test-empty-pmu-events.c \
 		$(OUTPUT)pmu-events/empty-pmu-events.log
 endif
