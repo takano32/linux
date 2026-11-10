@@ -7,7 +7,7 @@ import json
 import metric
 import os
 import sys
-from typing import (Callable, Dict, Optional, Sequence, Set, Tuple)
+from typing import (Any, Callable, Dict, Optional, Sequence, Set, Tuple)
 import collections
 
 # Global command line arguments.
@@ -190,11 +190,46 @@ class BigCString:
 
 _bcs = BigCString()
 
+class _JsonObject(dict):
+  """A JSON object that remembers which of its keys were looked at.
+
+  jevents.py picks the fields it wants out of each object by name and
+  ignores the rest, so a key it never names - a misspelled
+  "BriefDescript6ion", say - is dropped without a word and the event
+  silently loses its description.  Handing the parsed object to this
+  class and asking it afterwards which keys were never looked at makes
+  the misspelling visible.  The alternative, a list of the key names
+  jevents.py reads, would be a second copy of the code below that goes
+  stale the first time someone adds a field.
+  """
+
+  def __init__(self, jd: dict):
+    super().__init__(jd)
+    self.unread: Set[str] = set(jd)
+
+  def _mark(self, key: str) -> None:
+    self.unread.discard(key)
+
+  def get(self, key: Any, default: Any = None) -> Any:
+    self._mark(key)
+    return dict.get(self, key, default)
+
+  def __getitem__(self, key: Any) -> Any:
+    self._mark(key)
+    return dict.__getitem__(self, key)
+
+  def __contains__(self, key: object) -> bool:
+    if isinstance(key, str):
+      self._mark(key)
+    return dict.__contains__(self, key)
+
+
 class JsonEvent:
   """Representation of an event loaded from a json file dictionary."""
 
   def __init__(self, jd: dict):
     """Constructor passed the dictionary of parsed json values."""
+    jd = _JsonObject(jd)
 
     def llx(x: int) -> str:
       """Convert an int to a string similar to a printf modifier of %#llx."""
@@ -416,6 +451,10 @@ class JsonEvent:
         raise argparse.ArgumentTypeError('Cannot find arch std event:', arch_std)
 
     self.event = real_event(self.name, event)
+    # Keys of the JSON object that no code above looked at, set last so
+    # that the copy of an architecture standard event below does not
+    # overwrite it.
+    self._unread: Set[str] = jd.unread
 
   def __repr__(self) -> str:
     """String representation primarily for debugging."""
@@ -453,6 +492,49 @@ class JsonEvent:
     return f'{make_comment(s)}\t{{ { _bcs.offsets[s] } }},\n'
 
 
+# Keys that a JSON object may hold while nothing in tools/perf reads them.
+# A misspelled field is not distinguishable from one of these by looking at
+# the data, so they have to be named here.
+_UNREAD_KEYS = {
+    # Carried by the Intel import; no code in tools/perf reads them.
+    'Counter': 'the counters that can count the event',
+    'CountersNumFixed': 'the number of fixed counters of the PMU',
+    'CountersNumGeneric': 'the number of general purpose counters of the PMU',
+    # Read by metric.py, which parses the JSON itself.
+    'Experimental': 'marks the events and metrics to hide by default',
+}
+
+
+def _check_keys(path: str, events: Sequence[JsonEvent]) -> None:
+  """Report the keys of a JSON object that nothing in this file read.
+
+  jevents.py takes the fields it wants out of each object by name.  A key
+  spelled differently to the name it is looking for is never read, the
+  object is built without whatever the field held and the build says
+  nothing; that is how "BriefDescript6ion" in the AMD tables and
+  "PublicDescrition" in the AmpereOneX table got in.  Say so, and let the
+  build continue: a key nobody knows about in one architecture's tables
+  should not stop a build for another architecture.
+
+  JEVENTS_STRICT=1 turns it into an error, for a tree that wants to gate
+  on this rather than read the log.
+  """
+  unread: Dict[str, int] = collections.defaultdict(int)
+  for event in events:
+    for key in event._unread:
+      if key not in _UNREAD_KEYS:
+        unread[key] += 1
+  if not unread:
+    return
+  detail = ', '.join(f"'{key}' in {count} object(s)" for key, count in sorted(unread.items()))
+  message = (f'{path}: {detail} not read by jevents.py, so the objects are built '
+             'without them; fix the spelling, or add the key to _UNREAD_KEYS with '
+             'the reason it is there')
+  if os.environ.get('JEVENTS_STRICT', '') not in ('', '0'):
+    raise RuntimeError(message)
+  print(f'jevents: warning: {message}', file=sys.stderr)
+
+
 _json_cache: Dict[Tuple[str, str], Sequence[JsonEvent]] = {}
 def _read_json_events_impl(path: str, topic: str) -> Sequence[JsonEvent]:
   """Read json events from the specified file."""
@@ -462,6 +544,7 @@ def _read_json_events_impl(path: str, topic: str) -> Sequence[JsonEvent]:
   except BaseException:
     print(f"Exception processing {path}")
     raise
+  _check_keys(path, events)
   metrics: list[Tuple[str, str, metric.Expression]] = []
   for event in events:
     event.topic = topic
