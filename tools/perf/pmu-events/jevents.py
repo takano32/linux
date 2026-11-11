@@ -7,7 +7,7 @@ import json
 import metric
 import os
 import sys
-from typing import (Callable, Dict, Optional, Sequence, Set, Tuple)
+from typing import (Callable, Dict, List, Optional, Sequence, Set, Tuple)
 import collections
 
 # Global command line arguments.
@@ -1450,6 +1450,104 @@ def _init_worker(std_events: dict) -> None:
   global _arch_std_events
   _arch_std_events = std_events
 
+# The keys a json object under arch/ may carry.  jevents.py reads 33 of
+# them; the rest are fields a table is allowed to have - Experimental is read
+# by metric.py - or that nothing in perf reads, but that the tables carry
+# (Counter, CountersNumFixed, UMask, ...).  A key outside this set is a
+# misspelling, or a field that has to be agreed on and added here first:
+# "PublicDescrition" sat in 16 entries of an arm64 table and every one of
+# them lost its long description without a word.  This list is the whole
+# schema - it says what may exist in a table, not that the table uses it.
+_TABLE_KEYS: Set[str] = {
+    'AggregationMode', 'AnyThread', 'ArchStdEvent', 'BriefDescription',
+    'Compat', 'ConfigCode', 'Counter', 'CounterMask',
+    'CountersNumFixed', 'CountersNumGeneric', 'Data_LA', 'DefaultMetricgroupName',
+    'DefaultShowEvents', 'Deprecated', 'EdgeDetect', 'EnAllCores',
+    'EnAllSlices', 'Errata', 'EventCode', 'EventidCode',
+    'EventName', 'Experimental', 'ExtSel', 'FCMask',
+    'Filter', 'Invert', 'LegacyCacheCode', 'LegacyConfigCode',
+    'MetricConstraint', 'MetricExpr', 'MetricGroup', 'MetricgroupNoGroup',
+    'MetricName', 'MetricThreshold', 'MSRIndex', 'MSRValue',
+    'NodeType', 'PEBS', 'PerPkg', 'PortMask',
+    'PublicDescription', 'RdWrMask', 'RetirementLatencyMax', 'RetirementLatencyMean',
+    'RetirementLatencyMin', 'SampleAfterValue', 'ScaleUnit', 'SliceId',
+    'ThreadMask', 'UMask', 'Unit',
+}
+
+
+def _check_tables(root: str, arch: str) -> int:
+  """Check the json tables under root against _TABLE_KEYS.
+
+  With arch "all" every architecture is read; otherwise that one is, with the
+  common and test tables that a build of it reads too.
+
+  Returns 0 when the tree is clean, 1 when something was reported and 2 when a
+  table could not be read, so that a script can gate on the status.
+  """
+  reported = 0
+  unreadable = 0
+
+  def report(path: str, what: str) -> None:
+    nonlocal reported
+    print(f'{path}: {what}', file=sys.stderr)
+    reported += 1
+
+  if arch == 'all':
+    roots = [root]
+  else:
+    roots = [os.path.join(root, name) for name in (arch, 'common', 'test')
+             if os.path.isdir(os.path.join(root, name))]
+    if not roots:
+      print(f'{root}: there is no architecture "{arch}"', file=sys.stderr)
+      return 2
+
+  paths: List[str] = []
+  for top in roots:
+    for dirpath, _, names in os.walk(top):
+      for name in sorted(names):
+        if name.endswith('.json'):
+          paths.append(os.path.join(dirpath, name))
+
+  for path in sorted(paths):
+    try:
+      with open(path, encoding='utf-8') as f:
+        data = json.load(f)
+    except (OSError, ValueError) as e:
+      print(f'{path}: cannot be read: {e}', file=sys.stderr)
+      unreadable += 1
+      continue
+    if isinstance(data, dict):
+      # A metricgroup table is the group name mapped to its description.  An
+      # object where a list belongs is a table someone wrote without the
+      # brackets, and every one of its keys would go unchecked.
+      if set(data) & _TABLE_KEYS:
+        report(path, 'the table holds an object, not a list of objects')
+        continue
+      for group, description in data.items():
+        if not isinstance(description, str):
+          report(path, f'group "{group}" holds a {type(description).__name__}, '
+                       'not a description')
+      continue
+    if not isinstance(data, list):
+      report(path, f'the table holds a {type(data).__name__}, '
+                   'not a list of objects')
+      continue
+    for index, obj in enumerate(data):
+      if not isinstance(obj, dict):
+        report(path, f'entry {index} is a {type(obj).__name__}, not an object')
+        continue
+      named = obj.get('EventName') or obj.get('MetricName') or obj.get('ArchStdEvent')
+      what = f'"{named}"' if named else f'entry {index}'
+      for key in sorted(set(obj) - _TABLE_KEYS):
+        report(path, f'{what}: unknown key "{key}"')
+      if 'MetricName' in obj and 'MetricExpr' not in obj:
+        report(path, f'{what}: a metric without "MetricExpr"')
+
+  if unreadable:
+    return 2
+  return 1 if reported else 0
+
+
 def main() -> None:
   global _args
 
@@ -1490,11 +1588,38 @@ such as "arm/cortex-a34".''',
       type=dir_path,
       help='Root of tree containing architecture directories containing json files'
   )
-  ap.add_argument(
-      'output_file', type=argparse.FileType('w', encoding='utf-8'), nargs='?', default=sys.stdout)
-  ap.add_argument(
-      'output_string_file', type=argparse.FileType('w', encoding='utf-8'), nargs='?', default=None)
+  ap.add_argument('output_file', nargs='?', default=None,
+                  help='file to write the tables to, default standard output; '
+                       'not opened with --check')
+  ap.add_argument('output_string_file', nargs='?', default=None,
+                  help='file to write big_c_string to when it is to be kept '
+                       'apart from the tables; ignored with --check')
+  ap.add_argument('--check', action='store_true',
+                  help='check the tables under starting_dir against the keys '
+                       'they are allowed to carry and exit without writing '
+                       'anything; arch selects the architecture to read, "all" '
+                       'reads every one, and model is not used.  The exit '
+                       'status is 0 when the tree is clean, 1 when something '
+                       'was reported and 2 when a table could not be read')
   _args = ap.parse_args()
+
+  if _args.check:
+    sys.exit(_check_tables(_args.starting_dir, _args.arch))
+
+  def open_output(path: str, what: str):
+    if path == '-':
+      return sys.stdout
+    try:
+      return open(path, 'w', encoding='utf-8')
+    except OSError as e:
+      raise SystemExit(f'cannot open the {what} {path}: {e.strerror}') from e
+
+  if _args.output_file:
+    _args.output_file = open_output(_args.output_file, 'table')
+  else:
+    _args.output_file = sys.stdout
+  if _args.output_string_file:
+    _args.output_string_file = open_output(_args.output_string_file, 'big_c_string')
 
   _args.output_file.write(f"""/* SPDX-License-Identifier: GPL-2.0 */
 /* THIS FILE WAS AUTOGENERATED BY `jevents.py arch={_args.arch} model={_args.model}` ! */
