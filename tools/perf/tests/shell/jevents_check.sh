@@ -26,4 +26,11 @@ printf '[{"EventName": "a", "EventCode": "0x1"}]\n' > "${tables}/events.json"
 printf '[{"EventName": "a", "NotAKey": "x"}]\n' > "${tables}/events.json"
 "${python}" "${jevents}" --check "${tmp}/arch" > /dev/null && exit 1
 
+# A directory that is not there is an error, not a clean tree.
+"${python}" "${jevents}" --check "${tmp}/nodir" > /dev/null 2>&1 && exit 1
+
+# The key is an option, so "--check=DIR" works the same as "--check DIR".
+printf '[{"EventName": "a", "EventCode": "0x1"}]\n' > "${tables}/events.json"
+"${python}" "${jevents}" "--check=${tmp}/arch" > /dev/null || exit 1
+
 exit 0

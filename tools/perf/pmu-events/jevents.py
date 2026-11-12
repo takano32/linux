@@ -1472,6 +1472,9 @@ _TABLE_KEYS: Set[str] = {
 
 def _check_tables(root: str) -> int:
   """Report the keys in the tables under root that a table may not carry."""
+  if not os.path.isdir(root):
+    print(f'{root}: not a directory', file=sys.stderr)
+    return 2
   bad = 0
   for path in sorted(Path(root).rglob('*.json')):
     if path.name.endswith('metricgroups.json'):
@@ -1487,12 +1490,16 @@ def main() -> None:
   global _args
 
   # --check takes the directory to check and needs nothing else, so it is read
-  # before the parser below asks for the three positional arguments.
-  if '--check' in sys.argv:
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--check', metavar='DIR', required=True,
-                    help='report the keys of the tables under DIR and exit')
-    sys.exit(_check_tables(ap.parse_args().check))
+  # before the parser below asks for the three positional arguments.  Both
+  # "--check DIR" and "--check=DIR" are accepted.
+  for i, arg in enumerate(sys.argv[1:]):
+    if arg != '--check' and not arg.startswith('--check='):
+      continue
+    if arg.startswith('--check='):
+      root = arg.split('=', 1)[1]
+    else:
+      root = sys.argv[i + 2] if len(sys.argv) > i + 2 else ''
+    sys.exit(_check_tables(root))
 
   def dir_path(path: str) -> str:
     """Validate path is a directory for argparse."""
