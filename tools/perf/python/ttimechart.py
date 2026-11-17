@@ -1070,6 +1070,8 @@ class TimelineView(ScrollView):
         self.label_style = Style()
         self.ruler_style = Style(dim=True)
         self.cursor_style = Style(reverse=True)
+        # Set for real in update_size() once mounted.
+        self.virtual_size = Size(0, 0)
 
     def selected_row(self) -> Optional[Row]:
         """The selected row, if any."""
@@ -1332,6 +1334,7 @@ class TimechartApp(App):
         """
         super().__init__()
         self.input_name = input_name
+        self.sub_title = input_name
         self.power_only = power_only
         self.tasks_only = tasks_only
         self.filters = filters
