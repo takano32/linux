@@ -575,7 +575,11 @@ class AbiParser:
                     m += ", ".join(str(x) for x in lines)
                     f.append(m)
 
-            self.log.warning("%s is defined %d times: %s", what, len(f), "; ".join(f))
+            # Two files may describe the same symbol: different drivers can
+            # expose an attribute with the same name for different devices,
+            # as sysfs-driver-hid-lenovo-go and sysfs-driver-hid-lenovo-go-s
+            # do.  Report it, but do not call it a problem.
+            self.log.info("%s is defined %d times: %s", what, len(f), "; ".join(f))
 
     def search_symbols(self, expr):
         """ Searches for ABI symbols."""
