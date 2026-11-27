@@ -566,7 +566,7 @@ class AbiParser:
             if not file_ref:
                 # Should never happen if the parser works properly
                 self.log.warning("%s doesn't have a file associated",
-                                 v.get("what"))
+                                 ", ".join(v.get("what") or ["?"]))
                 continue
 
             fname = file_ref[0][0]
